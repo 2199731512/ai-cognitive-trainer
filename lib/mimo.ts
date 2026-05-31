@@ -8,7 +8,7 @@ export async function callMimo(messages: { role: string; content: string }[]) {
     body: JSON.stringify({
       model: process.env.MIMO_MODEL,
       messages,
-      max_tokens: 4096,
+      max_tokens: 256,
       temperature: 0.7,
     }),
   });

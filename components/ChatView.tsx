@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback, memo } from 'react';
 import { saveRecord } from '@/lib/storage';
 
 interface Message {
@@ -36,11 +36,57 @@ function detectStage(coachReply: string, currentStage: Stage): Stage {
   return currentStage;
 }
 
+interface InputBarProps {
+  onSend: (text: string) => void;
+  onNewSegment: () => void;
+  sending: boolean;
+  stage: Stage;
+}
+
+const InputBar = memo(function InputBar({ onSend, onNewSegment, sending, stage }: InputBarProps) {
+  const [input, setInput] = useState('');
+
+  const handleSend = () => {
+    const text = input.trim();
+    if (!text || sending) return;
+    setInput('');
+    onSend(text);
+  };
+
+  return (
+    <div className="shrink-0 flex items-center gap-2 px-4 py-3 bg-white border-t border-gray-100">
+      <button
+        onClick={onNewSegment}
+        className="shrink-0 px-3 py-2 rounded-lg text-xs text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition"
+      >
+        新的一段
+      </button>
+      <input
+        type="text"
+        className="flex-1 px-4 py-2.5 rounded-full bg-gray-50 border border-gray-200 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
+        placeholder={stage === 'done' ? '训练完成，点"新的一段"继续' : '输入你的回答...'}
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+        disabled={sending || stage === 'done'}
+      />
+      <button
+        onClick={handleSend}
+        disabled={!input.trim() || sending || stage === 'done'}
+        className="shrink-0 w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700 disabled:bg-gray-300 transition"
+      >
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 12h14M12 5l7 7-7 7" />
+        </svg>
+      </button>
+    </div>
+  );
+});
+
 export default function ChatView({ content, firstQuestion, onNewSegment }: ChatViewProps) {
   const [messages, setMessages] = useState<Message[]>([
     { role: 'coach', content: firstQuestion },
   ]);
-  const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [stage, setStage] = useState<Stage>('understand');
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -49,13 +95,9 @@ export default function ChatView({ content, firstQuestion, onNewSegment }: ChatV
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  const handleSend = async () => {
-    const text = input.trim();
-    if (!text || sending) return;
-
+  const handleSend = useCallback(async (text: string) => {
     const newMessages = [...messages, { role: 'user' as const, content: text }];
     setMessages(newMessages);
-    setInput('');
     setSending(true);
 
     const history = newMessages.map((m) => ({
@@ -63,7 +105,6 @@ export default function ChatView({ content, firstQuestion, onNewSegment }: ChatV
       content: m.content,
     }));
 
-    // 找到当前阶段的问题（最后一条教练消息）
     const lastCoachMsg = newMessages.filter((m) => m.role === 'coach').pop()?.content || firstQuestion;
 
     try {
@@ -73,14 +114,12 @@ export default function ChatView({ content, firstQuestion, onNewSegment }: ChatV
         body: JSON.stringify({ content, question: lastCoachMsg, answer: text, stage, history }),
       });
       const data = await res.json();
-      console.log('API response:', data);
 
       if (data.feedback) {
         const nextStage = detectStage(data.feedback, stage);
         setMessages((prev) => [...prev, { role: 'coach', content: data.feedback }]);
         setStage(nextStage);
 
-        // 保存记录
         saveRecord({
           timestamp: Date.now(),
           content,
@@ -97,7 +136,8 @@ export default function ChatView({ content, firstQuestion, onNewSegment }: ChatV
     } finally {
       setSending(false);
     }
-  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages, stage, content, firstQuestion]);
 
   return (
     <div className="flex flex-col h-[calc(100vh-7rem)] sm:h-[calc(100vh-9rem)] w-full">
@@ -157,33 +197,7 @@ export default function ChatView({ content, firstQuestion, onNewSegment }: ChatV
         <div ref={bottomRef} />
       </div>
 
-      {/* 底部输入栏 */}
-      <div className="shrink-0 flex items-center gap-2 px-4 py-3 bg-white border-t border-gray-100">
-        <button
-          onClick={onNewSegment}
-          className="shrink-0 px-3 py-2 rounded-lg text-xs text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition"
-        >
-          新的一段
-        </button>
-        <input
-          type="text"
-          className="flex-1 px-4 py-2.5 rounded-full bg-gray-50 border border-gray-200 text-sm text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition"
-          placeholder="输入你的回答..."
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          disabled={sending}
-        />
-        <button
-          onClick={handleSend}
-          disabled={!input.trim() || sending}
-          className="shrink-0 w-10 h-10 rounded-full bg-blue-600 text-white flex items-center justify-center hover:bg-blue-700 disabled:bg-gray-300 transition"
-        >
-          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 12h14M12 5l7 7-7 7" />
-          </svg>
-        </button>
-      </div>
+      <InputBar onSend={handleSend} onNewSegment={onNewSegment} sending={sending} stage={stage} />
     </div>
   );
 }
